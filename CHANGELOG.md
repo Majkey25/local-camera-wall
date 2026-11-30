@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+* Double-click `start.cmd` to open the dashboard, even when it is already running. Startup failures keep the error visible.
+
 ## 1.2.1
 
 * Fixed camera feeds getting stuck on **Connecting…** or freezing after playback starts. Each affected feed now reconnects automatically, with longer waits during repeated failures.
