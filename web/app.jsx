@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { normalizeLayout, moveCamera } from './layout.mjs';
 import { CameraWall } from './wall.jsx';
 import { session } from './player.js';
-import { applyCameraSave, createApi, expiredMessage, watchCameras } from './session.mjs';
+import { CameraConflict, applyCameraSave, changedMessage, createApi, expiredMessage, removedMessage, watchCameras } from './session.mjs';
 import { Settings } from './settings.jsx';
 import { Icon } from './icon.jsx';
 import { readPreferences, restorePreferences, savePreferences } from './preferences.mjs';
@@ -12,22 +12,30 @@ import { deviceLanguage, translate } from './language.mjs';
 const initial = readPreferences();
 document.documentElement.dataset.theme = initial.theme;
 
-function CameraForm({ camera, onClose, onSave, onRemove, t }) {
+function refreshCameras() {
+  document.dispatchEvent(new Event('camera-changed'));
+}
+
+function CameraForm({ camera, current, onReload, onClose, onSave, onRemove, t }) {
   const dialog = useRef(null);
   const [busy, setBusy] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
+  const changed = camera && current?.revision !== camera.revision;
+  const stale = changed || error instanceof CameraConflict;
+  const warning = changed ? (current ? changedMessage : removedMessage) : error?.message;
 
   useEffect(() => { dialog.current.showModal(); }, []);
 
   async function submit(action, form) {
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       await action();
       dialog.current.close();
     } catch (error) {
-      setError(error.message);
+      setError(error);
+      if (error instanceof CameraConflict) refreshCameras();
     } finally {
       form.elements.password.value = '';
       setBusy(false);
@@ -36,7 +44,7 @@ function CameraForm({ camera, onClose, onSave, onRemove, t }) {
 
   function save(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || stale) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const data = { name: fields.get('name').trim(), address: fields.get('address').trim(), username: fields.get('username') };
@@ -71,14 +79,18 @@ function CameraForm({ camera, onClose, onSave, onRemove, t }) {
           </label>
         </div>
         {camera && <p className="hint" id="password-help">{t('Prázdné pole ponechá uložené heslo.')}</p>}
-        {error && <p className="alert" role="alert">{t(error)}</p>}
+        {warning && <p className="alert" role="alert">{t(warning)}</p>}
         <div className="dialog-actions">
-          {camera && <button className="remove-camera" type="button" disabled={busy} onClick={event => {
+          {camera && !stale && <button className="remove-camera" type="button" disabled={busy} onClick={event => {
             if (!confirmRemoval) setConfirmRemoval(true);
             else void submit(() => onRemove(camera), event.currentTarget.form);
           }}>{t(confirmRemoval ? 'Potvrdit odebrání' : 'Odebrat')}</button>}
           <button type="button" disabled={busy} onClick={() => dialog.current.close()}>{t('Zrušit')}</button>
-          <button className="primary" type="submit" disabled={busy}><Icon name="check" />{t('Uložit')}</button>
+          {stale && current && <button className="primary" type="button" disabled={busy}
+            onClick={changed ? () => onReload(current) : refreshCameras}>
+            <Icon name="reset" />{t(changed ? 'Načíst kameru znovu' : 'Zkusit znovu')}
+          </button>}
+          {!stale && <button className="primary" type="submit" disabled={busy}><Icon name="check" />{t('Uložit')}</button>}
         </div>
       </form>
     </dialog>
@@ -141,41 +153,41 @@ function App() {
     renderModel(next);
   }
 
+  function updateCameras(cameras) {
+    const current = latestModel.current;
+    if (current?.cameras === cameras) return;
+    const ids = cameras.map(camera => camera.id);
+    const sameTiles = current && current.layout.order.length === ids.length && current.layout.order.every(id => ids.includes(id));
+    const layout = sameTiles ? current.layout : normalizeLayout(ids, current?.layout ?? initial.layout, initial.widths);
+    // Only explicit layout edits may replace the order saved by another tab.
+    setModel({ cameras, layout });
+  }
+
   useEffect(() => {
     if (!session || expired || loadError) return;
     return watchCameras(document, api, cameras => {
-      const current = latestModel.current;
-      if (current?.cameras !== cameras) {
-        const ids = cameras.map(camera => camera.id);
-        const sameTiles = current && current.layout.order.length === ids.length && current.layout.order.every(id => ids.includes(id));
-        const layout = sameTiles ? current.layout : normalizeLayout(ids, current?.layout ?? initial.layout, initial.widths);
-        setModel({ cameras, layout });
-      }
+      updateCameras(cameras);
       setLoading(false);
     }, setLoadError, () => latestModel.current?.cameras);
   }, [api, expired, loadError]);
 
   const layout = model?.layout;
 
-  function changeLayout(layout, cameras = latestModel.current.cameras) {
-    setModel({ cameras, layout });
+  function changeLayout(layout) {
+    setModel({ cameras: latestModel.current.cameras, layout });
     saveChanges({ layout });
   }
 
-  function updateCameras(update) {
-    const current = latestModel.current;
-    const cameras = update(current.cameras);
-    changeLayout(normalizeLayout(cameras.map(camera => camera.id), current.layout), cameras);
-  }
-
   async function saveCamera(previous, fields) {
-    const { camera } = await api(previous ? `/cameras/${previous.id}` : '/cameras', previous ? 'PUT' : 'POST', fields);
-    updateCameras(cameras => applyCameraSave(cameras, previous, camera));
+    const { camera } = previous ? await api(`/cameras/${previous.id}`, 'PUT', fields, previous.revision)
+      : await api('/cameras', 'POST', fields);
+    updateCameras(applyCameraSave(latestModel.current.cameras, previous, camera));
   }
 
   async function removeCamera(camera) {
-    await api(`/cameras/${camera.id}`, 'DELETE');
-    updateCameras(cameras => cameras.filter(item => item.id !== camera.id));
+    await api(`/cameras/${camera.id}`, 'DELETE', undefined, camera.revision);
+    // A restore can bring back the same ID while the delete response is in flight.
+    updateCameras(latestModel.current.cameras.filter(item => item.id !== camera.id || item.revision !== camera.revision));
   }
 
   function changePosition(camera, position) {
@@ -257,7 +269,9 @@ function App() {
           onMove={changePosition} onResize={changeSize} onEdit={camera => setEditor({ camera })} onError={setError} />}
         <p className="visually-hidden" role="status">{announcement}</p>
       </main>
-      {!expired && editor && <CameraForm camera={editor.camera} onSave={saveCamera} onRemove={removeCamera} t={t}
+      {!expired && editor && <CameraForm key={editor.camera?.revision} camera={editor.camera}
+        current={model.cameras.find(item => item.id === editor.camera?.id)} onReload={camera => setEditor({ camera })}
+        onSave={saveCamera} onRemove={removeCamera} t={t}
         onClose={() => {
           setEditor(null);
           if (!document.activeElement || document.activeElement === document.body) addCamera.current?.focus();

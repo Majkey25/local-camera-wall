@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { exportBackup, importBackup } from './backup.mjs';
 import { backupFileLimit } from './settings-format.mjs';
 import { LOOPBACK, VideoEngine } from './video-engine.mjs';
 import { loadDashboard } from './dashboard.mjs';
-import { pairingScript } from './web/session.mjs';
+import { changedMessage, pairingScript, removedMessage } from './web/session.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = 8476;
@@ -64,6 +64,12 @@ async function main() {
   await mkdir(directory, { recursive: true });
   await windowsProfile('profile', directory);
   let cameras = await readCameras(directory);
+  // Edits and imports replace camera objects, even when only the password changes.
+  const revisions = new WeakMap();
+  function cameraResponse(camera) {
+    if (!revisions.has(camera)) revisions.set(camera, randomUUID());
+    return { ...cameraView(camera), revision: revisions.get(camera) };
+  }
   const engine = new VideoEngine(directory, join(root, '.runtime', 'go2rtc.exe'), host);
   const launchKey = randomBytes(32).toString('hex');
   const sessionKey = randomBytes(32).toString('hex');
@@ -93,7 +99,7 @@ async function main() {
       }
       if (method === 'GET') {
         if (url === '/favicon.ico') return send(response, 204, '');
-        if (url === '/api/cameras') return send(response, 200, { cameras: cameras.map(cameraView) });
+        if (url === '/api/cameras') return send(response, 200, { cameras: cameras.map(cameraResponse) });
         const { status, body, type } = await dashboard.get(request);
         return send(response, status, body, type);
       }
@@ -127,7 +133,7 @@ async function main() {
             const previous = cameras;
             cameras = restored.cameras;
             for (const camera of previous) engine.retire(camera);
-            return { cameras: cameras.map(cameraView), layout: restored.layout, theme: restored.theme, language: restored.language };
+            return { cameras: cameras.map(cameraResponse), layout: restored.layout, theme: restored.theme, language: restored.language };
           });
           mutations = backup.catch(() => {});
           return send(response, 200, await backup);
@@ -137,7 +143,11 @@ async function main() {
       }
       const update = mutations.then(async () => {
         const previous = id ? cameras.find(camera => camera.id === id) : null;
-        if (id && !previous) return send(response, 404, { error: 'Kamera už v přehledu není.' });
+        if (id && !previous) return send(response, 404, { error: removedMessage });
+        const expected = request.headers['if-match'];
+        if (previous && expected !== undefined && expected !== `"${cameraResponse(previous).revision}"`) {
+          return send(response, 412, { error: changedMessage });
+        }
         if (method === 'POST' && cameras.length >= MAX_CAMERAS) {
           return send(response, 409, { error: `Přehled má kapacitu ${MAX_CAMERAS} kamer.` });
         }
@@ -150,7 +160,7 @@ async function main() {
         await writeCameras(directory, next);
         cameras = next;
         if (previous) engine.retire(previous);
-        return send(response, method === 'POST' ? 201 : 200, camera ? { camera: cameraView(camera) } : {});
+        return send(response, method === 'POST' ? 201 : 200, camera ? { camera: cameraResponse(camera) } : {});
       });
       mutations = update.catch(() => {});
       await update;

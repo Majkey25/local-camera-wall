@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.4
+
+* Protect edits and removals when another tab has changed a camera, including a password change. Keep the draft visible until you reload or cancel. Password fields clear after submission.
+* Keep the layout saved in another tab when you rename, add or remove a camera.
+
 ## 1.2.3
 
 * Keep saved layouts through startup and storage failures. Warn when settings cannot be saved or restored.

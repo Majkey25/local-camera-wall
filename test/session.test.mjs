@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { cameraView } from '../camera-store.mjs';
-import { applyCameraSave, createApi, pairingScript, readSession, storageErrorPath, watchCameras } from '../web/session.mjs';
+import { CameraConflict, applyCameraSave, createApi, pairingScript, readSession, storageErrorPath, watchCameras } from '../web/session.mjs';
 
 function tab() {
   const data = new Map();
@@ -117,6 +117,17 @@ test('lost and stalled reads are retryable without expiring the session', async 
   assert.equal(expired, false);
 });
 
+test('edits and removals send the opened revision and report conflicts without expiring the session', async t => {
+  const api = createApi(session, assert.fail);
+  const revision = randomUUID();
+  t.mock.method(globalThis, 'fetch', async (_path, { headers, method }) => {
+    if (headers['If-Match'] !== `"${revision}"`) return Response.json({});
+    return Response.json({}, { status: method === 'PUT' ? 412 : 404 });
+  });
+  await assert.rejects(api(`/cameras/${front.id}`, 'PUT', front, revision), CameraConflict);
+  await assert.rejects(api(`/cameras/${front.id}`, 'DELETE', undefined, revision), CameraConflict);
+});
+
 test('refresh updates same-id camera fields and preserves unchanged players across edits and removal', async t => {
   const page = new EventTarget();
   let cameras = [front, side];
@@ -135,7 +146,9 @@ test('refresh updates same-id camera fields and preserves unchanged players acro
     return result.promise;
   }
   assert.equal(await refresh(), initial);
-  for (const edit of [{ name: 'Garage' }, { address: 'rtsp://192.168.200.3/new' }, { username: 'operator' }]) {
+  for (const edit of [
+    { name: 'Garage' }, { address: 'rtsp://192.168.200.3/new' }, { username: 'operator' }, { revision: randomUUID() },
+  ]) {
     const previous = current[0];
     cameras[0] = { ...cameras[0], ...edit };
     const [changed, unchanged] = await refresh();
@@ -153,6 +166,8 @@ test('a save response reuses an already refreshed player but applies a password-
   const refreshed = [{ ...saved }, side];
   assert.equal(applyCameraSave(refreshed, front, saved), refreshed);
   assert.equal(applyCameraSave(refreshed, null, saved), refreshed);
+  const newer = [{ ...front, revision: randomUUID() }, side];
+  assert.equal(applyCameraSave(newer, front, saved), newer);
   const [changed, healthy] = applyCameraSave([front, side], front, { ...front });
   assert.notEqual(changed, front);
   assert.equal(healthy, side);

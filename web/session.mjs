@@ -1,10 +1,13 @@
 export const storageErrorPath = '/session-storage';
 export const videoStoppedCode = 4001;
 export const expiredMessage = 'Platnost relace vypršela. Znovu otevřete Kamery pomocí souboru start.cmd.';
+export const changedMessage = 'Kamera se mezitím změnila. Před novým načtením si zkopírujte úpravy, které chcete zachovat.';
+export const removedMessage = 'Kamera byla odebrána. Zkopírujte si úpravy a případně přidejte kameru znovu.';
 const unavailableMessage = 'Aplikace Kamery neodpovídá. Zkontrolujte, zda běží, nebo ji spusťte pomocí souboru start.cmd.';
 const sessionName = 'kamery.session';
 
 class UnavailableError extends Error {}
+export class CameraConflict extends Error {}
 
 function validSession(value) {
   return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -32,12 +35,16 @@ export function readSession(page) {
 }
 
 export function createApi(session, onExpired) {
-  return async function api(path = '/cameras', method = 'GET', body) {
+  return async function api(path = '/cameras', method = 'GET', body, revision) {
     let response;
     try {
       response = await fetch(`/api${path}`, {
         method,
-        headers: { Authorization: `Bearer ${session}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: {
+          Authorization: `Bearer ${session}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...(revision === undefined ? {} : { 'If-Match': `"${revision}"` }),
+        },
         body: body ? JSON.stringify(body) : undefined,
         redirect: 'error',
         signal: method === 'GET' ? AbortSignal.timeout(5000) : undefined,
@@ -51,22 +58,27 @@ export function createApi(session, onExpired) {
       throw new Error(expiredMessage);
     }
     const data = await response.json().catch(() => ({ error: unavailableMessage }));
+    if (revision !== undefined && (response.status === 412 || response.status === 404)) {
+      throw new CameraConflict(response.status === 412 ? changedMessage : removedMessage);
+    }
     const RequestError = response.status >= 500 ? UnavailableError : Error;
     throw new RequestError(data?.error || 'Akci se nepodařilo dokončit.');
   };
 }
 
 function sameView(old, camera) {
-  return old.name === camera.name && old.address === camera.address && old.username === camera.username;
+  return old.revision === camera.revision && old.name === camera.name
+    && old.address === camera.address && old.username === camera.username;
 }
 
 export function applyCameraSave(cameras, previous, saved) {
   const index = cameras.findIndex(camera => camera.id === saved.id);
   if (!previous) return index < 0 ? [...cameras, saved] : cameras;
   if (index < 0) return cameras;
-  // A refresh may have applied the edit already. A password-only save still needs a new player.
+  // A refresh may have applied this save or a newer edit before the response arrived.
   const current = cameras[index];
-  return current !== previous && sameView(current, saved) ? cameras : cameras.with(index, saved);
+  if (current.revision !== previous.revision || (current !== previous && sameView(current, saved))) return cameras;
+  return cameras.with(index, saved);
 }
 
 function reconcileCameras(current, cameras) {
@@ -124,7 +136,7 @@ export function watchCameras(page, api, onReady, onFailure, getCameras = () => n
     if (inFlight) inFlight.played = true;
     else if (retryOnLive) void check(event);
   }, { capture: true, signal: controller.signal });
-  for (const type of ['handshake-failed', 'camera-disconnected', 'visibilitychange']) {
+  for (const type of ['handshake-failed', 'camera-disconnected', 'camera-changed', 'visibilitychange']) {
     page.addEventListener(type, check, { signal: controller.signal });
   }
   void check();

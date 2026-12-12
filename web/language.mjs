@@ -98,7 +98,11 @@ const english = {
   'Zadané údaje nelze přečíst.': 'Could not read the input.',
   'Počkejte na dokončení operace se zálohou.': 'Wait for the current backup operation to finish.',
   'Potvrďte nahrazení nastavení.': 'Confirm replacing the settings.',
-  'Kamera už v přehledu není.': 'This camera is no longer in the wall.',
+  'Kamera se mezitím změnila. Před novým načtením si zkopírujte úpravy, které chcete zachovat.':
+    'This camera has changed. Copy any edits you want to keep before reloading.',
+  'Kamera byla odebrána. Zkopírujte si úpravy a případně přidejte kameru znovu.':
+    'This camera was removed. Copy your edits if you want to add it again.',
+  'Načíst kameru znovu': 'Reload camera',
   'Přehled má kapacitu 24 kamer.': 'The wall supports up to 24 cameras.',
   'Akci se nepodařilo dokončit.': 'Could not complete the operation.',
   'Akci se nepodařilo dokončit. Zkontrolujte úložiště aplikace.': 'Could not complete the operation. Check the app storage.',
