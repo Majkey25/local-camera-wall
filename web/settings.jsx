@@ -17,7 +17,7 @@ function downloadBackup(backup) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function Settings({ theme, onTheme, language, onLanguage, onExport, onImport, onClose, t }) {
+export function Settings({ theme, onTheme, language, onLanguage, storageError, onExport, onImport, onClose, t }) {
   const dialog = useRef(null);
   const [mode, setMode] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -69,6 +69,7 @@ export function Settings({ theme, onTheme, language, onLanguage, onExport, onImp
 
   return (
     <dialog className="settings-dialog" ref={dialog} aria-labelledby="settings-title" onClose={onClose}
+      onChange={() => setMessage('')}
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <div className="dialog-heading">
         <span className="dialog-mark"><Icon name={mode ? importing ? 'upload' : 'download' : 'settings'} /></span>
@@ -122,6 +123,7 @@ export function Settings({ theme, onTheme, language, onLanguage, onExport, onImp
             <button type="button" onClick={() => show('import')}><Icon name="upload" />{t('Importovat nastavení')}</button>
             <button type="button" onClick={() => show('export')}><Icon name="download" />{t('Exportovat nastavení')}</button>
           </div>
+          {storageError && <p className="alert" role="alert">{t(storageError)}</p>}
           {message && <p className="hint" role="status">{t(message)}</p>}
           <div className="dialog-actions">
             <button type="button" onClick={() => dialog.current.close()}><Icon name="check" />{t('Hotovo')}</button>

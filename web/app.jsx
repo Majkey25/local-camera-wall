@@ -3,32 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { normalizeLayout, moveCamera } from './layout.mjs';
 import { CameraWall } from './wall.jsx';
 import { session } from './player.js';
+import { applyCameraSave, createApi, expiredMessage, watchCameras } from './session.mjs';
 import { Settings } from './settings.jsx';
 import { Icon } from './icon.jsx';
-import { normalizeLanguage, normalizeTheme } from '../settings-format.mjs';
+import { readPreferences, restorePreferences, savePreferences } from './preferences.mjs';
 import { deviceLanguage, translate } from './language.mjs';
 
-const layoutKey = 'kamery.layout';
-const themeKey = 'kamery.theme';
-const languageKey = 'kamery.language';
-
-function readPreference(key) {
-  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
-}
-
-const initialTheme = normalizeTheme(readPreference(themeKey));
-document.documentElement.dataset.theme = initialTheme;
-
-async function api(path = '/cameras', method = 'GET', body) {
-  const response = await fetch(`/api${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${session}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Akci se nepodařilo dokončit.');
-  return data;
-}
+const initial = readPreferences();
+document.documentElement.dataset.theme = initial.theme;
 
 function CameraForm({ camera, onClose, onSave, onRemove, t }) {
   const dialog = useRef(null);
@@ -104,11 +86,18 @@ function CameraForm({ camera, onClose, onSave, onRemove, t }) {
 }
 
 function App() {
-  const [model, setModel] = useState(null);
+  const [expired, setExpired] = useState(false);
+  const [api] = useState(() => createApi(session, () => setExpired(true)));
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [model, renderModel] = useState(null);
+  const latestModel = useRef(null);
   const [editor, setEditor] = useState(null);
   const [settings, setSettings] = useState(false);
-  const [theme, setTheme] = useState(initialTheme);
-  const [language, setLanguage] = useState(() => normalizeLanguage(readPreference(languageKey)));
+  const [theme, setTheme] = useState(initial.theme);
+  const [language, setLanguage] = useState(initial.language);
+  const [storageError, setStorageError] = useState(initial.error);
+  const pendingChanges = useRef(null);
   const [systemLanguage, setSystemLanguage] = useState(() => deviceLanguage(navigator.languages));
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
@@ -118,9 +107,10 @@ function App() {
   const t = (message, values) => translate(activeLanguage, message, values);
 
   useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
     document.documentElement.lang = activeLanguage;
     document.title = translate(activeLanguage, 'Kamery');
-  }, [activeLanguage]);
+  }, [activeLanguage, theme]);
 
   useEffect(() => {
     const update = () => setSystemLanguage(deviceLanguage(navigator.languages));
@@ -128,40 +118,59 @@ function App() {
     return () => window.removeEventListener('languagechange', update);
   }, []);
 
+  function saveChanges(changes) {
+    const preferences = { ...pendingChanges.current, ...changes };
+    const saved = savePreferences(preferences);
+    pendingChanges.current = saved ? null : preferences;
+    setStorageError(saved ? '' : 'Změny platí jen na této kartě. Povolte ukládání dat webu nebo uvolněte místo a zkuste to znovu.');
+  }
+
   function changeTheme(theme) {
-    document.documentElement.dataset.theme = theme;
     setTheme(theme);
-    try { localStorage.setItem(themeKey, JSON.stringify(theme)); } catch {}
+    saveChanges({ theme });
   }
 
   function changeLanguage(language) {
     setLanguage(language);
-    try { localStorage.setItem(languageKey, JSON.stringify(language)); } catch {}
+    saveChanges({ language });
+  }
+
+  function setModel(next) {
+    // Both saves and background reads can finish before React renders the next model.
+    latestModel.current = next;
+    renderModel(next);
   }
 
   useEffect(() => {
-    if (!session) return;
-    api().then(({ cameras }) => setModel({
-      cameras, layout: normalizeLayout(cameras.map(camera => camera.id), readPreference(layoutKey), readPreference('kamery.widths')),
-    })).catch(error => setError(error.message));
-  }, []);
+    if (!session || expired || loadError) return;
+    return watchCameras(document, api, cameras => {
+      const current = latestModel.current;
+      if (current?.cameras !== cameras) {
+        const ids = cameras.map(camera => camera.id);
+        const sameTiles = current && current.layout.order.length === ids.length && current.layout.order.every(id => ids.includes(id));
+        const layout = sameTiles ? current.layout : normalizeLayout(ids, current?.layout ?? initial.layout, initial.widths);
+        setModel({ cameras, layout });
+      }
+      setLoading(false);
+    }, setLoadError, () => latestModel.current?.cameras);
+  }, [api, expired, loadError]);
 
   const layout = model?.layout;
-  useEffect(() => {
-    if (!layout) return;
-    try { localStorage.setItem(layoutKey, JSON.stringify(layout)); } catch {}
-  }, [layout]);
+
+  function changeLayout(layout, cameras = latestModel.current.cameras) {
+    setModel({ cameras, layout });
+    saveChanges({ layout });
+  }
 
   function updateCameras(update) {
-    setModel(current => {
-      const cameras = update(current.cameras);
-      return { cameras, layout: normalizeLayout(cameras.map(camera => camera.id), current.layout) };
-    });
+    const current = latestModel.current;
+    const cameras = update(current.cameras);
+    changeLayout(normalizeLayout(cameras.map(camera => camera.id), current.layout), cameras);
   }
 
   async function saveCamera(previous, fields) {
     const { camera } = await api(previous ? `/cameras/${previous.id}` : '/cameras', previous ? 'PUT' : 'POST', fields);
-    updateCameras(cameras => previous ? cameras.map(item => item.id === camera.id ? camera : item) : [...cameras, camera]);
+    updateCameras(cameras => applyCameraSave(cameras, previous, camera));
   }
 
   async function removeCamera(camera) {
@@ -172,38 +181,41 @@ function App() {
   function changePosition(camera, position) {
     const next = moveCamera(layout.order, camera.id, position);
     if (next === layout.order) return;
-    setModel(current => ({ ...current, layout: { ...current.layout, order: next } }));
+    changeLayout({ ...layout, order: next });
     setAnnouncement(t('{name}, pozice {position} z {total}.', { name: camera.name, position: position + 1, total: next.length }));
   }
 
   function changeSize(camera, size) {
     if ((layout.sizes[camera.id] ?? 1) === size) return;
-    setModel(current => {
-      const sizes = { ...current.layout.sizes };
-      if (size === 1) delete sizes[camera.id];
-      else sizes[camera.id] = size;
-      return { ...current, layout: { ...current.layout, sizes } };
-    });
+    const sizes = { ...layout.sizes };
+    if (size === 1) delete sizes[camera.id];
+    else sizes[camera.id] = size;
+    changeLayout({ ...layout, sizes });
     setAnnouncement(t('Změněna velikost záběru {name}.', { name: camera.name }));
   }
 
   function reset() {
-    setModel(current => ({
-      ...current, layout: normalizeLayout(current.cameras.map(camera => camera.id), null),
-    }));
+    changeLayout(normalizeLayout(model.cameras.map(camera => camera.id), null));
     setAnnouncement(t('Rozložení obnoveno.'));
   }
 
   async function restoreSettings(backup) {
-    const { cameras, layout, theme, language } = await api('/settings/import', 'POST', backup);
-    setModel({ cameras, layout: normalizeLayout(cameras.map(camera => camera.id), layout) });
-    changeTheme(normalizeTheme(theme));
-    changeLanguage(normalizeLanguage(language));
+    const { cameras, preferences } = await restorePreferences(() => api('/settings/import', 'POST', backup));
+    if (!preferences) {
+      setModel({ cameras, layout: normalizeLayout(cameras.map(camera => camera.id), layout) });
+      throw new Error('Kamery byly nahrazeny. Rozložení, vzhled a jazyk se nepodařilo uložit. Povolte ukládání dat webu nebo uvolněte místo a opakujte import.');
+    }
+    pendingChanges.current = null;
+    setStorageError('');
+    setModel({ cameras, layout: preferences.layout });
+    setTheme(preferences.theme);
+    setLanguage(preferences.language);
   }
 
   const changed = model && (Object.keys(layout.sizes).length > 0
     || model.cameras.some((camera, index) => camera.id !== layout.order[index]));
-  const hasCameras = Boolean(model?.cameras.length);
+  const ready = model && !expired && !loading && !loadError;
+  const hasCameras = ready && model.cameras.length > 0;
   return (
     <>
       <header className="toolbar">
@@ -211,7 +223,7 @@ function App() {
           <span className="brand-mark"><Icon name="layout" /></span>
           <h1>{t('Kamery')}</h1>
         </div>
-        {model && <div className="toolbar-actions">
+        {ready && <div className="toolbar-actions">
           {(model.cameras.length > 1 || changed) && <button type="button" onClick={reset} disabled={!changed}>
             <Icon name="reset" />{t('Resetovat rozložení')}
           </button>}
@@ -225,9 +237,17 @@ function App() {
       </header>
       <main className="feed">
         {!session && <p className="page-message" role="status">{t('Otevřete aplikaci pomocí souboru start.cmd.')}</p>}
-        {session && !model && !error && <p className="page-message" role="status">{t('Načítám kamery…')}</p>}
+        {expired && <p className="page-message alert" role="alert">{t(expiredMessage)}</p>}
+        {!expired && loadError && <div className="empty-wall">
+          <p role="alert">{t(loadError)}</p>
+          <button type="button" className="primary" onClick={() => { setLoading(true); setLoadError(''); }}>
+            <Icon name="reset" />{t('Zkusit znovu')}
+          </button>
+        </div>}
+        {session && !expired && loading && !loadError && <p className="page-message" role="status">{t('Načítám kamery…')}</p>}
         {error && <p className="page-message alert" role="alert">{t(error)}</p>}
-        {model && !hasCameras && <section className="empty-wall" aria-labelledby="empty-title">
+        {!settings && storageError && <p className="page-message alert" role="alert">{t(storageError)}</p>}
+        {ready && !hasCameras && <section className="empty-wall" aria-labelledby="empty-title">
           <span className="dialog-mark"><Icon name="camera" /></span>
           <h2 id="empty-title">{t('Přidejte první kameru.')}</h2>
           <button className="primary" type="button" ref={addCamera}
@@ -237,13 +257,13 @@ function App() {
           onMove={changePosition} onResize={changeSize} onEdit={camera => setEditor({ camera })} onError={setError} />}
         <p className="visually-hidden" role="status">{announcement}</p>
       </main>
-      {editor && <CameraForm camera={editor.camera} onSave={saveCamera} onRemove={removeCamera} t={t}
+      {!expired && editor && <CameraForm camera={editor.camera} onSave={saveCamera} onRemove={removeCamera} t={t}
         onClose={() => {
           setEditor(null);
           if (!document.activeElement || document.activeElement === document.body) addCamera.current?.focus();
         }} />}
-      {settings && <Settings theme={theme} onTheme={changeTheme} language={language} onLanguage={changeLanguage}
-        t={t} onImport={restoreSettings}
+      {!expired && settings && <Settings theme={theme} onTheme={changeTheme} language={language} onLanguage={changeLanguage}
+        t={t} onImport={restoreSettings} storageError={storageError}
         onExport={password => api('/settings/export', 'POST', { password, layout, theme, language })}
         onClose={() => { setSettings(false); openSettings.current?.focus(); }} />}
     </>

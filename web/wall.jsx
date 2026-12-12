@@ -10,6 +10,7 @@ const stablePlaybackTime = 30_000;
 const statusTexts = {
   live: 'Živě',
   paused: 'Přehrávání je pozastavené.',
+  stopped: 'Videoslužba se zastavila. V okně aplikace Kamery stiskněte Ctrl+C a znovu spusťte start.cmd.',
   loading: 'Připojuji…',
   buffering: 'Čekám na data…',
   error: 'Kamera je nedostupná.',
@@ -87,7 +88,7 @@ function Stream({ camera, visible, status, onStatus, onAspectRatio, t }) {
   );
 }
 
-function CameraTile({ camera, slot, size, maximum, position, total, visible, gesture, fullscreen,
+function CameraTile({ camera, slot, size, maximum, position, total, visible, stopped, gesture, fullscreen,
   onMove, onResize, onEdit, onError, t }) {
   const article = useRef(null);
   const menu = useRef(null);
@@ -95,8 +96,8 @@ function CameraTile({ camera, slot, size, maximum, position, total, visible, ges
   const details = useRef(null);
   const [playback, setPlayback] = useState('loading');
   const [aspectRatio, setAspectRatio] = useState(null);
-  const status = visible ? playback : 'paused';
   const expanded = fullscreen !== null && fullscreen === article.current;
+  const status = visible ? playback : stopped && expanded ? 'stopped' : 'paused';
   const leftCorner = total === 2 && position === 1;
   const fullscreenLabel = t(expanded ? 'Ukončit celou obrazovku' : 'Celá obrazovka');
   const panelId = `settings-${camera.id}`;
@@ -359,15 +360,20 @@ export function CameraWall({ cameras, layout, onMove, onResize, onEdit, onError,
   const grid = useRef(null);
   const [slots, setSlots] = useState(new Map());
   const [visible, setVisible] = useState(!document.hidden);
+  const [stopped, setStopped] = useState(false);
   const [fullscreen, setFullscreen] = useState(document.fullscreenElement);
   const gesture = useGesture(grid, layout, onMove, onResize);
 
   useEffect(() => {
+    const wall = grid.current;
+    const stop = () => setStopped(true);
     const visibility = () => setVisible(!document.hidden);
     const screen = () => setFullscreen(document.fullscreenElement);
+    wall.addEventListener('video-stopped', stop);
     document.addEventListener('visibilitychange', visibility);
     document.addEventListener('fullscreenchange', screen);
     return () => {
+      wall.removeEventListener('video-stopped', stop);
       document.removeEventListener('visibilitychange', visibility);
       document.removeEventListener('fullscreenchange', screen);
     };
@@ -406,7 +412,7 @@ export function CameraWall({ cameras, layout, onMove, onResize, onEdit, onError,
   }, [layout.order, released]);
 
   const maximum = cameras.length === 1 ? 1 : maxSize;
-  return (
+  const wall = (
     <section ref={grid} className="grid" aria-label={t('Živé záběry')} data-camera-count={cameras.length}
       style={cameras.length === 2 ? { '--first-size': `${layout.sizes[layout.order[0]] ?? 1}fr`,
         '--second-size': `${layout.sizes[layout.order[1]] ?? 1}fr` } : undefined}
@@ -415,12 +421,18 @@ export function CameraWall({ cameras, layout, onMove, onResize, onEdit, onError,
         const slot = slots.get(camera.id);
         return slot && createPortal(
           <CameraTile camera={camera} slot={slot} size={Math.min(maximum, layout.sizes[camera.id] ?? 1)}
-            maximum={maximum} visible={visible} t={t}
+            maximum={maximum} visible={visible && !stopped} stopped={stopped} t={t}
             position={layout.order.indexOf(camera.id)} total={cameras.length} fullscreen={fullscreen}
             gesture={gesture} onMove={onMove} onResize={onResize} onEdit={onEdit} onError={onError} />,
           slot, camera.id,
         );
       })}
     </section>
+  );
+  return (
+    <>
+      {stopped && !fullscreen && <p className="page-message alert" role="alert">{t(statusTexts.stopped)}</p>}
+      {wall}
+    </>
   );
 }

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { WebSocket, WebSocketServer } from 'ws';
 import { MAX_CAMERAS, sourceUrl } from './camera-store.mjs';
+import { videoStoppedCode } from './web/session.mjs';
 
 export const LOOPBACK = '127.0.0.1';
 const engineHost = `${LOOPBACK}:8477`;
@@ -32,6 +33,7 @@ export class VideoEngine {
   }
 
   async request(path, method = 'GET') {
+    if (this.failed) throw new Error('Videoslužba se zastavila.');
     return fetch(`http://${engineHost}${path}`, {
       method, headers: { Authorization: this.authorization },
       signal: AbortSignal.timeout(2500), redirect: 'error',
@@ -53,8 +55,15 @@ export class VideoEngine {
       stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, cwd: dirname(this.executable),
       env: { SystemRoot: process.env.SystemRoot, KAMERY_ENGINE_PASSWORD: this.password },
     });
-    this.child.once('error', () => { this.failed = true; });
-    this.child.once('exit', () => { this.failed = true; });
+    const stopped = () => {
+      this.failed = true;
+      this.slots.clear();
+      this.tunnels.clear();
+      for (const client of this.viewer.clients) client.close(videoStoppedCode);
+      for (const socket of this.transport.clients) socket.terminate();
+    };
+    this.child.once('error', stopped);
+    this.child.once('exit', stopped);
     const lines = createInterface({ input: this.child.stdout });
     await new Promise((resolve, reject) => {
       const problem = new Error('Videoslužba se nespustila. Zkontrolujte port 8477 a instalaci go2rtc.');
@@ -85,8 +94,9 @@ export class VideoEngine {
       throw new Error('Neočekávaná odpověď videoslužby.');
     }
     const player = await this.request('/video-rtc.js');
-    if (!player.ok) throw new Error('Videoslužba neposkytla přehrávač.');
-    this.player = await player.text();
+    const script = player.ok ? await player.text() : '';
+    if (!script.trim()) throw new Error('Videoslužba neposkytla přehrávač. Spusťte setup.ps1 a poté start.cmd.');
+    return script;
   }
 
   async stop() {
@@ -183,7 +193,9 @@ export class VideoEngine {
         viewers.delete(client);
         if (!viewers.size) this.sessions.delete(camera.id);
       });
+      if (this.failed) return client.close(videoStoppedCode);
       client.on('message', async (data, binary) => {
+        if (client.readyState !== WebSocket.OPEN) return;
         let message;
         try { message = JSON.parse(data.toString()); } catch { return reject(); }
         if (binary || negotiated || message?.type !== 'mse' || typeof message.value !== 'string'

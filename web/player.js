@@ -1,6 +1,7 @@
 import { VideoRTC } from '/video-rtc.js';
+import { readSession, videoStoppedCode } from './session.mjs';
 
-export const session = sessionStorage.getItem('kamery.session');
+export const session = readSession(window);
 
 const checkInterval = 2000;
 const startupTimeout = 20_000;
@@ -45,20 +46,26 @@ class CameraPlayer extends VideoRTC {
   }
 
   onconnect() {
-    if (!this.isConnected || !this.wsURL || this.ws || this.failed) return false;
+    if (!session || !this.isConnected || !this.wsURL || this.ws || this.failed) return false;
     this.wsState = WebSocket.CONNECTING;
     const socket = new WebSocket(this.wsURL, `kamery.${session}`);
     this.ws = socket;
+    this.opened = false;
     socket.binaryType = 'arraybuffer';
     // The inherited MSE handler can still receive queued data after close.
     socket.addEventListener('message', event => {
       if (this.ws !== socket) event.stopImmediatePropagation();
     });
     socket.addEventListener('open', () => {
-      if (this.ws === socket) this.onopen();
+      if (this.ws !== socket) return;
+      this.opened = true;
+      this.onopen();
     });
-    socket.addEventListener('close', () => {
-      if (this.ws === socket) this.fail('error');
+    socket.addEventListener('close', ({ code }) => {
+      if (this.ws !== socket) return;
+      this.fail(code === videoStoppedCode ? 'video-stopped' : 'error');
+      // Retiring a camera terminates its viewers even if the replacement keeps its ID.
+      if (this.opened && code === 1006) this.dispatchEvent(new Event('camera-disconnected', { bubbles: true }));
     });
     this.lastTime = this.video.currentTime;
     this.lastProgress = performance.now();
@@ -105,7 +112,13 @@ class CameraPlayer extends VideoRTC {
   fail(status) {
     this.failed = true;
     this.closeConnection();
+    if (status === 'video-stopped') {
+      this.dispatchEvent(new Event('video-stopped', { bubbles: true }));
+      return;
+    }
     this.showStatus(status);
+    // A rejected WebSocket handshake hides the HTTP status from the browser.
+    if (!this.opened) this.dispatchEvent(new CustomEvent('handshake-failed', { bubbles: true, detail: this.camera }));
   }
 
   connectedMoveCallback() {

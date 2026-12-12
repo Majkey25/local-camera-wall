@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { CameraError, MAX_CAMERAS, cameraPassword, cameraView, idPattern, newCamera } from './camera-store.mjs';
 import { normalizeLayout } from './web/layout.mjs';
 import { backupPasswordMax, backupPasswordMin, normalizeLanguage, normalizeTheme } from './settings-format.mjs';
@@ -93,6 +93,12 @@ export async function importBackup(body) {
     const camera = await newCamera(record, null, cameras.length);
     cameras.push({ ...camera, id: record.id });
   }
-  return { cameras, layout: normalizeLayout([...ids], payload.layout),
-    theme: normalizeTheme(payload.theme), language: normalizeLanguage(payload.language) };
+  const layout = normalizeLayout([...ids], payload.layout);
+  const theme = normalizeTheme(payload.theme);
+  const language = normalizeLanguage(payload.language);
+  // Every v1 export already contains normalized settings. A restore must not silently repair them.
+  if (!isDeepStrictEqual(layout, payload.layout) || theme !== payload.theme || language !== payload.language) {
+    throw invalidBackup();
+  }
+  return { cameras, layout, theme, language };
 }

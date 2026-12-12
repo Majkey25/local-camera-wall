@@ -40,7 +40,7 @@ try {
   const cameras = await read('/api/cameras', { headers: { authorization: `Bearer ${session}` } });
   assert.equal(cameras.status, 200);
   assert.deepEqual(await cameras.json(), { cameras: [] });
-  for (const path of ['/', '/app.js', '/style.css', '/video-rtc.js']) {
+  for (const path of ['/', '/startup.js', '/app.js', '/style.css', '/video-rtc.js']) {
     const asset = await read(path);
     assert.equal(asset.status, 200);
     assert((await asset.arrayBuffer()).byteLength > 0);

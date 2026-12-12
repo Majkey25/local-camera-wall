@@ -25,6 +25,8 @@ const english = {
   'Živé záběry': 'Live feeds',
   'Živě': 'Live',
   'Přehrávání je pozastavené.': 'Playback paused.',
+  'Videoslužba se zastavila. V okně aplikace Kamery stiskněte Ctrl+C a znovu spusťte start.cmd.':
+    'The video service stopped. Press Ctrl+C in the Camera Wall terminal, then run start.cmd again.',
   'Připojuji…': 'Connecting…',
   'Čekám na data…': 'Buffering…',
   'Kamera je nedostupná.': 'Camera unavailable.',
@@ -52,6 +54,14 @@ const english = {
   'Exportovat nastavení': 'Export settings',
   'Stažení zálohy bylo spuštěno.': 'Backup download started.',
   'Nastavení bylo obnoveno.': 'Settings restored.',
+  'Uložené nastavení nelze načíst. Povolte ukládání dat webu a obnovte stránku.':
+    'Could not load saved settings. Allow site storage and reload this page.',
+  'Změny platí jen na této kartě. Povolte ukládání dat webu nebo uvolněte místo a zkuste to znovu.':
+    'Changes apply only to this tab. Allow site storage or free up space and try again.',
+  'Nastavení nebylo nahrazeno. Povolte ukládání dat webu nebo uvolněte místo a zkuste to znovu.':
+    'Settings were not replaced. Allow site storage or free up space and try again.',
+  'Kamery byly nahrazeny. Rozložení, vzhled a jazyk se nepodařilo uložit. Povolte ukládání dat webu nebo uvolněte místo a opakujte import.':
+    'Cameras were replaced. The layout, appearance and language could not be saved. Allow site storage or free up space and import again.',
   'Soubor se zálohou': 'Backup file',
   'Soubor se zálohou je příliš velký.': 'The backup file is too large.',
   'Soubor není platná záloha aplikace Kamery.': 'This is not a valid Camera Wall backup.',
@@ -70,6 +80,16 @@ const english = {
   'Přístup je povolen pouze z tohoto počítače.': 'Access is limited to this computer.',
   'Neplatný původ požadavku.': 'Invalid request origin.',
   'Otevřete Kamery pomocí souboru start.cmd.': 'Open the app using start.cmd.',
+  'Platnost relace vypršela. Znovu otevřete Kamery pomocí souboru start.cmd.':
+    'This session has expired. Run start.cmd to reopen Camera Wall.',
+  'Aplikace Kamery neodpovídá. Zkontrolujte, zda běží, nebo ji spusťte pomocí souboru start.cmd.':
+    'Camera Wall is not responding. Check that it’s running or launch it with start.cmd.',
+  'Relaci se nepodařilo otevřít. Povolte ukládání dat webu nebo uvolněte místo a znovu spusťte start.cmd.':
+    'Could not open the camera session. Allow site storage or free up space, then run start.cmd again.',
+  'Kamery se nepodařilo spustit. Zkontrolujte chybu v okně aplikace a znovu spusťte start.cmd.':
+    'Camera Wall could not start. Check the error in the terminal and run start.cmd again.',
+  'Rozhraní se nepodařilo načíst. V okně aplikace stiskněte Ctrl+C a znovu spusťte start.cmd.':
+    'The dashboard could not load. Press Ctrl+C in the terminal, then run start.cmd again.',
   'Otevřete aplikaci pomocí souboru start.cmd.': 'Open the app using start.cmd.',
   'Stránka neexistuje.': 'Page not found.',
   'Požadovaná operace neexistuje.': 'This operation is unavailable.',

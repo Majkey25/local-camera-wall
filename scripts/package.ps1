@@ -18,7 +18,7 @@ if ((Test-Path -LiteralPath $verify) -or (Test-Path -LiteralPath $zip) -or (Test
 $files = @(
     'README.md', 'CHANGELOG.md', 'SECURITY.md', 'package.json', 'package-lock.json',
     'start.cmd', 'setup.ps1', 'dpapi.ps1', 'server.mjs', 'video-engine.mjs',
-    'camera-store.mjs', 'backup.mjs', 'settings-format.mjs', 'public', 'web',
+    'camera-store.mjs', 'backup.mjs', 'dashboard.mjs', 'settings-format.mjs', 'public', 'web',
     'docs', 'scripts/smoke.mjs', 'test'
 )
 

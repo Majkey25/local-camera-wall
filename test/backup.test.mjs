@@ -1,8 +1,41 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, randomBytes, randomUUID, scrypt } from 'node:crypto';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { exportBackup, importBackup } from '../backup.mjs';
-import { cameraPassword, newCamera } from '../camera-store.mjs';
+import { CameraError, cameraPassword, newCamera } from '../camera-store.mjs';
+
+test('restore rejects malformed settings even when the backup authenticates', async t => {
+  const password = randomBytes(16).toString('hex');
+  const salt = randomBytes(16);
+  const key = await promisify(scrypt)(password, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 192 * 1024 * 1024 });
+  t.after(() => key.fill(0));
+
+  // The exporter normalizes preferences, so seal the malformed v1 payloads directly.
+  function restore(payload) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from('kamery-backup:1'));
+    const data = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()]);
+    const backup = { format: 'kamery-backup', version: 1, salt: salt.toString('base64url'), iv: iv.toString('base64url'),
+      tag: cipher.getAuthTag().toString('base64url'), data: data.toString('base64url') };
+    return importBackup({ backup, password });
+  }
+
+  const valid = { cameras: [], layout: { order: [], sizes: {} }, theme: 'dark', language: 'en' };
+  assert.deepEqual(await restore(valid), valid);
+  for (const [name, change] of [
+    ['missing layout', { layout: undefined }],
+    ['unknown camera in order', { layout: { order: [randomUUID()], sizes: {} } }],
+    ['invalid sizes', { layout: { order: [], sizes: [] } }],
+    ['invalid theme', { theme: 'blue' }],
+    ['missing language', { language: undefined }],
+  ]) {
+    await t.test(name, async () => {
+      await assert.rejects(restore({ ...valid, ...change }), CameraError);
+    });
+  }
+});
 
 test('portable backup authenticates data and re-protects camera passwords on import', { skip: process.platform !== 'win32' }, async () => {
   const password = randomBytes(16).toString('hex');

@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CameraError, MAX_CAMERAS, cameraView, idPattern, newCamera, readCameras, windowsProfile, writeCameras } from './camera-store.mjs';
 import { exportBackup, importBackup } from './backup.mjs';
 import { backupFileLimit } from './settings-format.mjs';
 import { LOOPBACK, VideoEngine } from './video-engine.mjs';
+import { loadDashboard } from './dashboard.mjs';
+import { pairingScript } from './web/session.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = 8476;
@@ -16,11 +18,6 @@ const origin = `http://${host}`;
 const itemRoute = new RegExp(`^/api/cameras/(${idPattern})$`, 'u');
 const streamRoute = new RegExp(`^/video/(${idPattern})$`, 'u');
 const tunnelRoute = /^\/transport\/([a-f0-9]{48})$/u;
-const assets = new Map([
-  ['/', ['public/index.html', 'text/html; charset=utf-8']],
-  ['/app.js', ['.runtime/app.js', 'text/javascript; charset=utf-8']],
-  ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
-]);
 const responseHeaders = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ws://${host}; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
@@ -62,9 +59,7 @@ async function main() {
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) {
     throw new Error('Kamery vyžadují Windows a přihlášený uživatelský profil.');
   }
-  await access(join(root, '.runtime', 'app.js')).catch(() => {
-    throw new Error('Chybí sestavené rozhraní. Spusťte aplikaci pomocí start.cmd.');
-  });
+  const dashboard = await loadDashboard(root);
   const directory = join(process.env.LOCALAPPDATA, 'Kamery');
   await mkdir(directory, { recursive: true });
   await windowsProfile('profile', directory);
@@ -73,7 +68,6 @@ async function main() {
   const launchKey = randomBytes(32).toString('hex');
   const sessionKey = randomBytes(32).toString('hex');
   const launcher = join(directory, 'open.html');
-  let launcherWritten = false;
   let mutations = Promise.resolve();
   let backupBusy = false;
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5000 }, async (request, response) => {
@@ -89,7 +83,7 @@ async function main() {
         const nonce = randomBytes(16).toString('base64');
         response.writeHead(200, { ...responseHeaders, 'Content-Type': 'text/html; charset=utf-8',
           'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'` });
-        return response.end(`<!doctype html><meta charset="utf-8"><title>Kamery</title><script nonce="${nonce}">sessionStorage.setItem('kamery.session', '${sessionKey}'); location.replace('/');</script>`);
+        return response.end(`<!doctype html><meta charset="utf-8"><title>Kamery</title><script nonce="${nonce}">${pairingScript(sessionKey)}</script>`);
       }
       if ((request.headers.origin && request.headers.origin !== origin) || request.headers['sec-fetch-site'] === 'cross-site') {
         return send(response, 403, { error: 'Neplatný původ požadavku.' });
@@ -100,10 +94,8 @@ async function main() {
       if (method === 'GET') {
         if (url === '/favicon.ico') return send(response, 204, '');
         if (url === '/api/cameras') return send(response, 200, { cameras: cameras.map(cameraView) });
-        if (url === '/video-rtc.js' && engine.player) return send(response, 200, engine.player, 'text/javascript; charset=utf-8');
-        const asset = assets.get(url);
-        if (asset) return send(response, 200, await readFile(join(root, asset[0])), asset[1]);
-        return send(response, 404, { error: 'Stránka neexistuje.' });
+        const { status, body, type } = await dashboard.get(request);
+        return send(response, status, body, type);
       }
       const id = itemRoute.exec(url)?.[1];
       const exporting = method === 'POST' && url === '/api/settings/export';
@@ -179,6 +171,8 @@ async function main() {
         if (token && engine.openTunnel(request, socket, head, token)) return;
       }
     }
+    // A tab can cancel its other handshakes as soon as it learns the session expired.
+    socket.on('error', () => socket.destroy());
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   });
   await new Promise((resolve, reject) => {
@@ -186,10 +180,14 @@ async function main() {
     server.listen(port, LOOPBACK, resolve);
   }).catch(() => { throw new Error(`Aplikace už běží nebo port ${port} není volný.`); });
   let stopping = false;
+  const preparation = prepare();
   async function stop() {
     if (stopping) return;
     stopping = true;
+    dashboard.finishStartup(null);
     server.close();
+    // Let an in-flight spawn or launcher write finish before removing its resources.
+    const launcherWritten = await preparation.then(Boolean, () => false);
     await mutations;
     await engine.stop();
     if (launcherWritten) await rm(launcher, { force: true });
@@ -197,8 +195,9 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   process.on('SIGBREAK', stop);
-  try {
-    await engine.start();
+  async function prepare() {
+    const player = await engine.start();
+    if (stopping) return null;
     // The per-launch secret is in a user-profile file, never in browser navigation URLs or argv.
     await writeFile(launcher, `<!doctype html>
 <html lang="cs"><meta charset="utf-8"><title>Otevřít Kamery</title>
@@ -206,8 +205,15 @@ async function main() {
   <input type="hidden" name="code" value="${launchKey}">
   <button>Otevřít Kamery</button>
 </form>
-<script>document.forms[0].requestSubmit();</script></html>`);
-    launcherWritten = true;
+<script>document.forms[0].requestSubmit();</script></html>`).catch(() => {
+      throw new Error('Soubor open.html nelze uložit. Zkontrolujte úložiště aplikace a spusťte start.cmd znovu.');
+    });
+    return player;
+  }
+  try {
+    const player = await preparation;
+    if (stopping) return;
+    dashboard.finishStartup(player);
     console.log(`Kamery běží na ${origin}`);
     if (process.argv.includes('--open')) {
       const explorer = spawn(join(process.env.SystemRoot, 'explorer.exe'), [launcher], {

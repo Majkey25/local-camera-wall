@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3
+
+* Keep saved layouts through startup and storage failures. Warn when settings cannot be saved or restored.
+* Refresh changed feeds and labels across tabs without interrupting healthy streams during a temporary camera list failure.
+* Stop retrying removed cameras and expired sessions. Show how to restart when the video service stops.
+
 ## 1.2.2
 
 * Double-click `start.cmd` to open the dashboard, even when it is already running. Startup failures keep the error visible.
