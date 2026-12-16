@@ -50,6 +50,19 @@ On the second PC, open **Settings → Import settings**, choose the file, and en
 
 ## How it runs locally
 
+If you can rearrange tiles but one feed stays blank, the dashboard is responding. Check that camera’s RTSP setting and try an H.264 stream before changing the layout.
+
+```mermaid
+flowchart TD
+    Cam["Camera on the LAN"] -->|RTSP| Engine["Local go2rtc"]
+    Engine --> Player["Browser player"]
+    Store["Camera configuration"] --> Server["Local dashboard server"]
+    Server --> Engine
+    Server --> Layout["Wall layout and controls"]
+```
+
+Check [video-engine.mjs](video-engine.mjs) for stream setup and [camera-store.mjs](camera-store.mjs) for saved camera details. To move the wall to another Windows account, use the encrypted backup workflow above.
+
 The dashboard and go2rtc listen on IPv4 loopback. Both require authentication. Camera streams use your local network and camera passwords are encrypted by Windows DPAPI under the current Windows user. Treat that Windows session and the camera network as trusted. Keep camera ports off the public internet.
 
 The app follows your system's color scheme and browser language by default. In **Settings**, you can set the theme and choose English or Czech.
