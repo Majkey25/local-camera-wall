@@ -16,7 +16,7 @@ if ((Test-Path -LiteralPath $verify) -or (Test-Path -LiteralPath $zip) -or (Test
     throw 'Use a fresh output directory for the package.'
 }
 $files = @(
-    'README.md', 'CHANGELOG.md', 'SECURITY.md', 'package.json', 'package-lock.json',
+    'LICENSE', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'package.json', 'package-lock.json',
     'start.cmd', 'setup.ps1', 'dpapi.ps1', 'server.mjs', 'video-engine.mjs',
     'camera-store.mjs', 'backup.mjs', 'dashboard.mjs', 'settings-format.mjs', 'public', 'web',
     'docs', 'scripts/smoke.mjs', 'test'

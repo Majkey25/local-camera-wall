@@ -74,3 +74,7 @@ Use the Windows setup commands above. Run `npm test` for the test suite and `npm
 To publish a release, update the version in both package files and add a changelog entry. After the main branch checks pass, push a matching annotated version tag in a separate push. Run **Windows CI** manually against that tag if the tag push did not start a workflow.
 
 [Changelog](CHANGELOG.md) · [Security reporting](SECURITY.md) · [Releases](https://github.com/Majkey25/local-camera-wall/releases)
+
+## License
+
+Original project code and documentation are available under the [MIT License](LICENSE). Third-party materials retain their own licenses.
