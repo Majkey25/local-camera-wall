@@ -75,6 +75,10 @@ To publish a release, update the version in both package files and add a changel
 
 [Changelog](CHANGELOG.md) · [Security reporting](SECURITY.md) · [Releases](https://github.com/Majkey25/local-camera-wall/releases)
 
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
+
 ## License
 
 Original project code and documentation are available under the [MIT License](LICENSE). Third-party materials retain their own licenses.
