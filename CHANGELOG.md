@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5
+
+- Retry a temporary startup failure if you returned to the dashboard while the camera list was loading. Keep a successful first response if the next refresh fails temporarily.
+
 ## 1.2.4
 
 * Protect edits and removals when another tab has changed a camera, including a password change. Keep the draft visible until you reload or cancel. Password fields clear after submission.

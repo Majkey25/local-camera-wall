@@ -300,3 +300,50 @@ test('a malformed camera list cannot confirm a camera was removed', async t => {
   t.after(watchCameras(page, async () => ({ cameras: [null] }), assert.fail, result.resolve));
   assert.match(await result.promise, /start\.cmd/u);
 });
+
+test('returning during the initial request retries a temporary failure once', async t => {
+  const page = new EventTarget();
+  const first = Promise.withResolvers();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? first.promise : Response.json({ cameras: [front] }));
+  const result = Promise.withResolvers();
+  t.after(watchCameras(page, createApi(session, assert.fail), result.resolve, result.reject));
+  page.dispatchEvent(new Event('visibilitychange'));
+  page.dispatchEvent(new Event('visibilitychange'));
+  first.resolve(new Response(null, { status: 503 }));
+  assert.deepEqual(await result.promise, [front]);
+  assert.equal(calls, 2);
+});
+
+test('returning during startup cannot mask a permanent failure or retry a second failure', async t => {
+  for (const status of [403, 503]) {
+    const page = new EventTarget();
+    let calls = 0;
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      calls++;
+      return new Response(null, { status });
+    });
+    const result = Promise.withResolvers();
+    t.after(watchCameras(page, createApi(session, assert.fail), assert.fail, result.resolve));
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.ok(await result.promise);
+    assert.equal(calls, status === 403 ? 1 : 2);
+    fetch.mock.restore();
+  }
+});
+
+test('returning during startup keeps a successful list if the follow-up refresh fails', async t => {
+  const page = new EventTarget();
+  const first = Promise.withResolvers();
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? first.promise : new Response(null, { status: 503 }));
+  const updates = [];
+  const failures = [];
+  t.after(watchCameras(page, createApi(session, assert.fail), list => updates.push(list), error => failures.push(error)));
+  page.dispatchEvent(new Event('visibilitychange'));
+  first.resolve(Response.json({ cameras: [front] }));
+  await setImmediate();
+  assert.equal(calls, 2);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(updates, [[front]]);
+});

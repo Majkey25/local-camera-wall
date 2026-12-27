@@ -106,17 +106,17 @@ export function watchCameras(page, api, onReady, onFailure, getCameras = () => n
     if (event?.type === 'visibilitychange' && page.hidden) return;
     if (inFlight) {
       // Failed handshakes already retry with backoff. A tab or source change may happen only once.
-      if (event.type !== 'handshake-failed') inFlight.changed = true;
+      if (event.type !== 'handshake-failed') inFlight.changed = event;
       return;
     }
-    inFlight = { changed: false, played: false };
+    inFlight = { changed: null, played: false };
     const current = getCameras();
     let next;
     try {
       next = reconcileCameras(current, (await api())?.cameras);
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (!event || !(error instanceof UnavailableError)) {
+      if (!(error instanceof UnavailableError) || (!event && !inFlight.changed)) {
         controller.abort();
         onFailure(error.message);
         return;
@@ -126,6 +126,11 @@ export function watchCameras(page, api, onReady, onFailure, getCameras = () => n
     const { changed, played } = inFlight;
     inFlight = null;
     retryOnLive = !next;
+    // A return to the tab during startup must not discard the only usable list.
+    if (!event && next && changed?.type === 'visibilitychange' && current === getCameras()) {
+      onReady(next);
+      return check(changed);
+    }
     // The response can predate a source change, local save or import.
     if (changed || current !== getCameras() || (retryOnLive && played)) return check(event);
     if (next) onReady(next);
