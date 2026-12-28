@@ -4,12 +4,54 @@ import { EventEmitter, once } from 'node:events';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { LOOPBACK, VideoEngine } from '../video-engine.mjs';
 import { videoStoppedCode } from '../web/session.mjs';
+
+test('a slow tunnel pauses camera reads until the pending video has been written', async t => {
+  const engine = new VideoEngine('.', process.execPath, 'example');
+  engine.tunnels.set('mock', { host: LOOPBACK, port: 0, connects: [] });
+  const tcp = new PassThrough();
+  tcp.setTimeout = () => {};
+  const connect = t.mock.method(net, 'createConnection', () => tcp);
+  syncBuiltinESMExports();
+  t.after(() => {
+    connect.mock.restore();
+    syncBuiltinESMExports();
+    tcp.destroy();
+    engine.viewer.close();
+    engine.transport.close();
+  });
+  const writes = [];
+  const ws = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, bufferedAmount: 0,
+    send(data, options, done) { writes.push({ data, done }); },
+    terminate() {},
+  });
+  t.mock.method(engine.transport, 'handleUpgrade', (request, socket, head, open) => open(ws));
+  assert.ok(engine.openTunnel({ headers: {} }, null, null, 'mock'));
+  tcp.write('first');
+  assert.equal(tcp.isPaused(), false);
+  ws.bufferedAmount = 512 * 1024;
+  tcp.write('second');
+  assert.ok(tcp.isPaused());
+  tcp.write('third');
+  assert.equal(writes.length, 2);
+  ws.bufferedAmount = 0;
+  writes[1].done();
+  assert.equal(tcp.isPaused(), false);
+  await setImmediate();
+  assert.equal(Buffer.concat(writes.map(item => item.data)).toString(), 'firstsecondthird');
+  ws.bufferedAmount = 512 * 1024;
+  tcp.write('fourth');
+  writes[3].done(new Error('Write failed'));
+  assert.ok(tcp.destroyed);
+});
 
 test('a service exit ends current and new viewers without registering more streams', async t => {
   await mkdir('.reference/tmp', { recursive: true });

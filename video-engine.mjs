@@ -11,6 +11,7 @@ import { videoStoppedCode } from './web/session.mjs';
 export const LOOPBACK = '127.0.0.1';
 const engineHost = `${LOOPBACK}:8477`;
 const maxBuffered = 8 * 1024 * 1024;
+const pauseTunnelAt = 256 * 1024;
 
 function closePeer(socket) {
   if (socket.readyState === WebSocket.OPEN) socket.close();
@@ -159,8 +160,16 @@ export class VideoEngine {
       const tcp = createConnection({ host: target.host, port: target.port });
       tcp.setTimeout(12_000, () => tcp.destroy());
       tcp.on('data', chunk => {
-        if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > maxBuffered) ws.terminate();
-        else ws.send(chunk, { binary: true });
+        const buffered = ws.bufferedAmount;
+        if (ws.readyState !== WebSocket.OPEN || buffered > maxBuffered) return ws.terminate();
+        if (buffered < pauseTunnelAt) return ws.send(chunk, { binary: true });
+        // Let TCP slow the camera while the local engine catches up. The write
+        // callback runs after the earlier video chunks have also been flushed.
+        tcp.pause();
+        ws.send(chunk, { binary: true }, error => {
+          if (error) tcp.destroy();
+          else if (ws.readyState === WebSocket.OPEN && !tcp.destroyed) tcp.resume();
+        });
       });
       ws.on('message', (data, binary) => {
         if (!binary || tcp.writableLength > maxBuffered) tcp.destroy();
