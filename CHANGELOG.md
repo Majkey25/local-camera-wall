@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.6
+
+- Pause camera reads while the local video service catches up. This reduces queued video in memory and avoids reconnecting after short stalls.
+
 ## 1.2.5
 
 - Retry a temporary startup failure if you returned to the dashboard while the camera list was loading. Keep a successful first response if the next refresh fails temporarily.

@@ -11,6 +11,9 @@ import { videoStoppedCode } from './web/session.mjs';
 export const LOOPBACK = '127.0.0.1';
 const engineHost = `${LOOPBACK}:8477`;
 const maxBuffered = 8 * 1024 * 1024;
+const pauseTunnelAt = 256 * 1024;
+const cameraIdleTimeout = 12_000;
+const tunnelWriteTimeout = 30_000;
 
 function closePeer(socket) {
   if (socket.readyState === WebSocket.OPEN) socket.close();
@@ -157,10 +160,26 @@ export class VideoEngine {
     target.connects.push(now);
     this.transport.handleUpgrade(request, socket, head, ws => {
       const tcp = createConnection({ host: target.host, port: target.port });
-      tcp.setTimeout(12_000, () => tcp.destroy());
+      let writeTimer;
+      tcp.on('timeout', () => tcp.destroy());
+      tcp.setTimeout(cameraIdleTimeout);
       tcp.on('data', chunk => {
-        if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > maxBuffered) ws.terminate();
-        else ws.send(chunk, { binary: true });
+        const buffered = ws.bufferedAmount;
+        if (ws.readyState !== WebSocket.OPEN || buffered > maxBuffered) return ws.terminate();
+        if (buffered < pauseTunnelAt) return ws.send(chunk, { binary: true });
+        // Paused reads cannot tell us whether the camera is idle. Bound the
+        // pending write instead, even if the engine keeps sending commands.
+        tcp.pause();
+        tcp.setTimeout(0);
+        writeTimer = setTimeout(() => tcp.destroy(), tunnelWriteTimeout);
+        ws.send(chunk, { binary: true }, error => {
+          clearTimeout(writeTimer);
+          if (error) tcp.destroy();
+          else if (ws.readyState === WebSocket.OPEN && !tcp.destroyed) {
+            tcp.setTimeout(cameraIdleTimeout);
+            tcp.resume();
+          }
+        });
       });
       ws.on('message', (data, binary) => {
         if (!binary || tcp.writableLength > maxBuffered) tcp.destroy();
@@ -169,7 +188,10 @@ export class VideoEngine {
       ws.on('error', () => tcp.destroy());
       ws.on('close', () => tcp.destroy());
       tcp.on('error', () => ws.terminate());
-      tcp.on('close', () => ws.terminate());
+      tcp.on('close', () => {
+        clearTimeout(writeTimer);
+        ws.terminate();
+      });
     });
     return true;
   }
